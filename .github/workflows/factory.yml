@@ -1,0 +1,52 @@
+# Add this file to a repo as .github/workflows/factory.yml so the factory can work on its issues.
+name: factory
+
+on:
+  issues:
+    types: [opened, closed, reopened, labeled, unlabeled]
+  issue_comment: # zizmor: ignore[dangerous-triggers] -- gated below; no untrusted code is checked out or run here
+    types: [created]
+  pull_request_review:
+    types: [submitted]
+  pull_request_review_comment:
+    types: [created]
+  pull_request:
+    types: [closed, reopened]
+  # Every workflow of this repo, by a glob over their names: the factory follows CI on its own pull requests.
+  workflow_run: # zizmor: ignore[dangerous-triggers] -- gated below; no code of the run's branch is checked out or run here
+    workflows: ['**']
+    types: [completed]
+    branches: ['agent/issue-*']
+
+permissions: {}
+
+jobs:
+  factory:
+    # Wake the factory for the `agent` label and the labels that name an agent, like `agent:codex`, for any non-bot
+    # comment on an issue it works on or on a
+    # pull request a bot opened, and for non-bots' reviews and review comments there; factory-run route decides whose count.
+    # When the App's pull request from an agent branch closes, the factory deletes that branch.
+    # An issue that opens, closes or reopens, and the App's pull request that closes or reopens, move on the repo's board.
+    # When a workflow run ends on an agent branch of this repo, the factory reads CI on its pull request; never for its own runs.
+    # The App's own review of its own pull request wakes the factory when it asks the agent to fix what a reviewing agent found.
+    # The App's own comment on its own pull request wakes the factory when it asks the agent to merge the base the pull request conflicts with.
+    if: >-
+      github.event.label.name == 'agent' ||
+      (startsWith(github.event.label.name, 'agent:') && github.event.label.name != 'agent:blocked') ||
+      (github.event_name == 'issues' && github.event.action != 'labeled' && github.event.action != 'unlabeled') ||
+      (github.event_name == 'issue_comment' &&
+       github.event.comment.user.type != 'Bot' &&
+       (contains(github.event.issue.labels.*.name, 'agent') ||
+        contains(github.event.issue.labels.*.name, 'agent:blocked') ||
+        contains(format(',{0}', join(github.event.issue.labels.*.name, ',')), ',agent:') ||
+        (github.event.issue.pull_request && github.event.issue.user.type == 'Bot'))) ||
+      (github.event_name == 'pull_request_review' && github.event.review.user.type != 'Bot' && github.event.pull_request.user.type == 'Bot') ||
+      (github.event_name == 'pull_request_review' && github.event.review.user.login == format('{0}[bot]', vars.FACTORY_APP_SLUG) && github.event.pull_request.user.login == format('{0}[bot]', vars.FACTORY_APP_SLUG) && contains(github.event.review.body, '<!-- factory:review-request=')) ||
+      (github.event_name == 'issue_comment' && github.event.comment.user.login == format('{0}[bot]', vars.FACTORY_APP_SLUG) && github.event.issue.pull_request && github.event.issue.user.login == format('{0}[bot]', vars.FACTORY_APP_SLUG) && contains(github.event.comment.body, ':conflict -->') && contains(github.event.comment.body, '<!-- factory:ci-request=')) ||
+      (github.event_name == 'pull_request_review_comment' && github.event.comment.user.type != 'Bot' && github.event.pull_request.user.type == 'Bot') ||
+      (github.event_name == 'pull_request' && startsWith(github.event.pull_request.head.ref, 'agent/issue-') && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type == 'Bot' && github.event.pull_request.user.login == format('{0}[bot]', vars.FACTORY_APP_SLUG)) ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow.path != '.github/workflows/factory.yml')
+    uses: trustless-labs/factory-config/.github/workflows/factory.yml@main # zizmor: ignore[unpinned-uses] -- the org's own config repo; its workflow names the release
+    # The factory writes as its App; the jobs only need an OIDC token, to sign in to AWS.
+    permissions:
+      id-token: write
